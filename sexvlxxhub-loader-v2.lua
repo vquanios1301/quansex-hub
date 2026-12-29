@@ -9,60 +9,61 @@ if not ok or type(source) ~= "string" then
     return
 end
 
--- Fix Sea detection: the original compares two consecutive clock reads.
+-- Repair the original Sea-detection condition.
 local patched, count = source:gsub(
     "if now4 %- now3 < 35 then",
     "if false then",
     1
 )
 if count ~= 1 then
-    warn("[SexVLXXHub] Sea-detection patch point not found; stopping safely.")
+    warn("[SexVLXXHub] Sea-detection patch point not found.")
     return
 end
 
 -- Fall back to the known PlaceId -> Sea mapping.
-local marker = 'local names = { "First Sea", "Second Sea", "Third Sea", "Dungeon" }'
-local replacement = 'match = match or list[game.PlaceId]\n\t\tlocal names = { "First Sea", "Second Sea", "Third Sea", "Dungeon" }'
-patched, count = patched:gsub(marker, replacement, 1)
+local seaMarker = 'local names = { "First Sea", "Second Sea", "Third Sea", "Dungeon" }'
+local seaReplacement = 'match = match or list[game.PlaceId]\n\t\tlocal names = { "First Sea", "Second Sea", "Third Sea", "Dungeon" }'
+patched, count = patched:gsub(seaMarker, seaReplacement, 1)
 if count ~= 1 then
-    warn("[SexVLXXHub] Sea fallback insertion point not found; stopping safely.")
+    warn("[SexVLXXHub] Sea fallback insertion point not found.")
     return
 end
 
--- Locate the exact CDK helper block by its distinctive vector, then ensure
--- module15.sea3 exists before the local alias is created.
+-- Find the CDK helper declaration using plain-text searches (no Lua pattern
+-- assumptions about tabs/newlines). Insert the table initialization directly
+-- before the declaration that precedes the distinctive CDK vector.
 local cdkVector = "local vector3 = Vector3.new(-12392, 606, -6550)"
-local vectorAt = patched:find(cdkVector, 1, true)
-if not vectorAt then
-    warn("[SexVLXXHub] CDK vector marker not found; stopping safely.")
-    return
-end
-local blockStart = patched:sub(1, vectorAt):match(".*()local sea3_2 = module15%.sea3")
-if not blockStart then
-    warn("[SexVLXXHub] CDK sea3 declaration not found; stopping safely.")
-    return
-end
+local vectorAt = string.find(patched, cdkVector, 1, true)
 local declaration = "local sea3_2 = module15.sea3"
-if patched:sub(blockStart, blockStart + #declaration - 1) ~= declaration then
-    warn("[SexVLXXHub] CDK declaration mismatch; stopping safely.")
+if not vectorAt then
+    warn("[SexVLXXHub] CDK vector marker not found.")
     return
 end
-local indentStart = patched:sub(1, blockStart - 1):match(".*()\n")
-local indent = ""
-if indentStart then
-    indent = patched:sub(indentStart + 1, blockStart - 1):match("^[\t ]*") or ""
+local searchAt, blockStart = 1, nil
+while true do
+    local found = string.find(patched, declaration, searchAt, true)
+    if not found or found >= vectorAt then
+        break
+    end
+    blockStart = found
+    searchAt = found + #declaration
 end
-local initLine = "module15.sea3 = module15.sea3 or {}\r\n" .. indent
-patched = patched:sub(1, blockStart - 1) .. initLine .. patched:sub(blockStart)
+if not blockStart then
+    warn("[SexVLXXHub] CDK declaration before vector not found.")
+    return
+end
+patched = string.sub(patched, 1, blockStart - 1)
+    .. "module15.sea3 = module15.sea3 or {}\r\n"
+    .. string.sub(patched, blockStart)
 
--- Guard the spinner's subtraction when its timestamp has not been initialized.
+-- Avoid nil arithmetic in the Spinner cleanup path.
 patched, count = patched:gsub(
     "local flag3 = now3 %- desk%.rolled < 12",
     "local flag3 = desk.rolled ~= nil and now3 - desk.rolled < 12",
     1
 )
 if count ~= 1 then
-    warn("[SexVLXXHub] Spinner nil-arithmetic patch point not found; stopping safely.")
+    warn("[SexVLXXHub] Spinner nil-arithmetic patch point not found.")
     return
 end
 
@@ -72,6 +73,6 @@ if not fn then
     return
 end
 
-print("[SexVLXXHub] Starting; GameId=" .. tostring(game.GameId)
+print("[SexVLXXHub] Loader v5; GameId=" .. tostring(game.GameId)
     .. " PlaceId=" .. tostring(game.PlaceId))
 return fn()
